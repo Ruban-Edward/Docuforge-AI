@@ -47,7 +47,7 @@ The platform enables developers and technical authors to submit raw, unstructure
 | **Backend** | Python, FastAPI, Pydantic, SQLAlchemy, Alembic |
 | **Database** | PostgreSQL |
 | **AI / LLM** | External LLM API with structured JSON output mode |
-| **Document Processing** | python-docx (DOCX generation), PyMuPDF (PDF reading/generation) |
+| **Document Processing** | python-docx (DOCX reading/generation), pdfplumber (PDF reading) |
 | **Infrastructure** | Docker, Docker Compose |
 
 ---
@@ -149,7 +149,7 @@ The combined effect of the above is:
 | ID | Requirement |
 |---|---|
 | FR-EXTRACT-01 | The system MUST extract plain text from DOCX files using `python-docx`, preserving paragraph structure. |
-| FR-EXTRACT-02 | The system MUST extract plain text from PDF files using `PyMuPDF`, preserving page-level structure where possible. |
+| FR-EXTRACT-02 | The system MUST extract plain text from PDF files using `pdfplumber`, preserving page-level structure where possible. |
 | FR-EXTRACT-03 | The system MUST handle Markdown files by stripping formatting syntax to yield clean text suitable for AI processing. |
 | FR-EXTRACT-04 | The system MUST handle plain text files directly without transformation. |
 | FR-EXTRACT-05 | Extraction failures (e.g., password-protected PDFs, corrupted files) MUST result in a user-visible error message and no processing of the file. |
@@ -212,7 +212,7 @@ The combined effect of the above is:
 | FR-GEN-01 | The system MUST generate output documents by populating a DOCX template file with the finalised section content using `python-docx`. |
 | FR-GEN-02 | DOCX templates MUST use bookmark or placeholder markers (e.g., `{{SECTION_HEADING}}`) that the system replaces with section content. |
 | FR-GEN-03 | Generated DOCX files MUST include a metadata footer or cover page referencing the document version and the template version used. |
-| FR-GEN-04 | PDF export MUST be derived from the generated DOCX (or rendered independently using PyMuPDF). |
+| FR-GEN-04 | PDF export MUST be derived from the generated DOCX (e.g. via LibreOffice headless). |
 | FR-GEN-05 | Markdown export MUST render each section as a heading-and-body block conforming to the template heading hierarchy. |
 | FR-GEN-06 | Document generation MUST be an asynchronous background operation with a status indicator in the UI. |
 | FR-GEN-07 | Generated documents MUST be stored server-side and accessible for download at any time within their version history. |
@@ -452,7 +452,7 @@ The MVP delivers the core value proposition: a working end-to-end pipeline from 
 - [x] Single user role set: Super Admin + Developer (simplified RBAC; full 4-role RBAC is post-MVP)
 - [x] Document submission via paste (plain text only in MVP)
 - [x] Document submission via upload (DOCX and PDF; Markdown and TXT are post-MVP)
-- [x] Text extraction from DOCX (python-docx) and PDF (PyMuPDF)
+- [x] Text extraction from DOCX (python-docx) and PDF (pdfplumber)
 - [x] Template management UI: create, view, and publish templates with sections
 - [x] LLM-based extraction using structured JSON output against a template
 - [x] Pydantic validation of LLM responses
@@ -576,7 +576,7 @@ The following items require a decision or input from stakeholders before or duri
 
 | ID | Question | Priority | Owner |
 |---|---|---|---|
-| **OQ-01** | Which LLM provider and model will be used? (e.g., OpenAI GPT-4o, Anthropic Claude 3.5, Google Gemini 1.5 Pro, Azure OpenAI). This affects the structured output schema design and API client implementation. | 🔴 High | Product / CTO |
+| **OQ-01** | ~~Which LLM provider and model will be used?~~ **Resolved 2026-11-15:** Google Gemini, default `gemini-3.5-flash-lite` with `gemini-3.5-flash` fallback (TD-006a). | ✅ Resolved | Product / CTO |
 | **OQ-02** | What are the **data residency requirements**? Must document content (uploaded files, generated documents) remain within a specific geographic region or jurisdiction? This affects cloud provider and storage region selection. | 🔴 High | Legal / Compliance |
 | **OQ-03** | What is the **expected initial user count** and projected growth rate? This affects database sizing, task queue configuration, and LLM rate limit planning. | 🔴 High | Product |
 | **OQ-04** | Should the LLM API key be **organisation-wide** (managed by the platform), or should individual users / teams provide their own API keys? The former is simpler; the latter supports cost allocation per team. | 🟡 Medium | Finance / Product |

@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, ForeignKey, Integer, String, Text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -70,5 +70,10 @@ class DocumentSection(Base, PrimaryKeyMixin, TimestampMixin):
     is_required: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     source_type: Mapped[str] = mapped_column(String(50), default="manual", nullable=False)
     content_source: Mapped[str] = mapped_column(String(50), default="user_provided", nullable=False)
+    # See SectionStatus: mapped | missing | filled | skipped
+    status: Mapped[str] = mapped_column(String(30), default="missing", server_default="missing", nullable=False)
+    confidence: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
+    evidence: Mapped[Optional[list]] = mapped_column(JSON, nullable=True)
+    evidence_verified: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
 
     document: Mapped["Document"] = relationship("Document", back_populates="sections")

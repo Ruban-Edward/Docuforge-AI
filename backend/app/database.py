@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from typing import AsyncGenerator
 
@@ -50,20 +51,9 @@ def _alembic_config() -> Config:
 
 
 async def create_db_and_tables() -> None:
-    """Apply the Alembic migration chain instead of creating tables directly."""
-    cfg = _alembic_config()
-    try:
-        command.upgrade(cfg, "head")
-    except Exception:
-        if "sqlite" not in settings.DATABASE_URL:
-            raise
-        async with engine.begin() as conn:
-            existing_tables = await conn.run_sync(lambda sync_conn: list(sync_conn.execute(
-                __import__("sqlalchemy", fromlist=["text"]).text("SELECT name FROM sqlite_master WHERE type='table'")
-            )))
-        if existing_tables:
-            return
-        raise
+    """Apply the Alembic migration chain. Failures propagate: a database whose
+    schema doesn't match the models must stop startup, not be silently used."""
+    await asyncio.to_thread(command.upgrade, _alembic_config(), "head")
 
 
 async def get_db() -> AsyncGenerator[AsyncSession, None]:

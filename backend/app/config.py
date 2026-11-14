@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     # Storage
     STORAGE_ROOT: str = "./storage"
     MAX_UPLOAD_SIZE_MB: int = 20
+    # Upper bound on extracted text sent on to the AI (~50k words).
+    MAX_EXTRACTED_CHARS: int = 200_000
 
     # CORS
     ALLOWED_ORIGINS: Union[List[str], str] = [
@@ -42,6 +44,13 @@ class Settings(BaseSettings):
         "http://127.0.0.1:3000",
         "http://127.0.0.1:5173",
     ]
+
+    @field_validator("AI_FALLBACK_MODELS", mode="before")
+    @classmethod
+    def split_fallback_models(cls, v: Union[str, List[str]]) -> List[str]:
+        if isinstance(v, str):
+            return [m.strip() for m in v.split(",") if m.strip()]
+        return v
 
     @field_validator("ALLOWED_ORIGINS", mode="before")
     @classmethod
@@ -53,9 +62,12 @@ class Settings(BaseSettings):
         return []
 
     # AI Provider
-    AI_PROVIDER: str = "openai"
+    AI_PROVIDER: str = "gemini"
     AI_PROVIDER_API_KEY: str = ""
-    AI_MODEL_NAME: str = "gpt-4o-mini"
+    # Fast, cheap and accurate enough for mapping; tried first.
+    AI_MODEL_NAME: str = "gemini-3.5-flash-lite"
+    # Tried in order when the primary model is overloaded or unreachable.
+    AI_FALLBACK_MODELS: Union[List[str], str] = ["gemini-3.5-flash"]
     AI_REQUEST_TIMEOUT_SECONDS: int = 60
 
     model_config = SettingsConfigDict(

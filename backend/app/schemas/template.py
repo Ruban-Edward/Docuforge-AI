@@ -53,6 +53,8 @@ class TemplateVersionOut(TemplateVersionBase):
     status: str
     is_published: bool
     template_id: UUID
+    file_url: Optional[str] = None
+    """Uploaded base .docx (styling) for generated documents; None means the built-in default."""
     model_config = ConfigDict(from_attributes=True)
 
 
@@ -60,6 +62,7 @@ class TemplateVersionOut(TemplateVersionBase):
 class TemplateSectionBase(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     section_key: str = Field(..., min_length=1, max_length=100)
+    description: Optional[str] = None
     section_type: str = "text"
     content_type: str = "text"
     content: Optional[str] = None
@@ -78,6 +81,7 @@ class TemplateSectionCreate(TemplateSectionBase):
 class TemplateSectionUpdate(BaseModel):
     title: Optional[str] = Field(default=None, min_length=1, max_length=200)
     section_key: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    description: Optional[str] = None
     section_type: Optional[str] = None
     content_type: Optional[str] = None
     content: Optional[str] = None

@@ -22,7 +22,7 @@ flowchart TD
     DB[("🗄️ PostgreSQL\nDatabase")]
     Storage["📁 File Storage\n(Local Disk / UUID paths)"]
     AI["🤖 AI Provider\n(External LLM API)"]
-    DocProc["📄 Document Processing\n(python-docx · PyMuPDF · LibreOffice)"]
+    DocProc["📄 Document Processing\n(python-docx · pdfplumber · LibreOffice)"]
     Queue["⏳ Redis / Celery\n(Optional – Future)"]
 
     Browser -->|"REST API (HTTP/HTTPS)"| Backend
@@ -86,7 +86,7 @@ The AI processing layer acts as a **narrow, well-defined bridge** between raw do
 The document processing layer handles both **ingestion** (extracting text from uploaded files) and **generation** (producing standardised output documents).
 
 - **Text Extraction from DOCX** – `python-docx` reads paragraphs, runs, tables, and headings from uploaded DOCX files, preserving structural information where useful.
-- **Text Extraction from PDF** – `PyMuPDF` (fitz) extracts text page-by-page from uploaded PDFs, with page boundary awareness.
+- **Text Extraction from PDF** – `pdfplumber` extracts text and infers headings from font size/weight (see TD-013a).
 - **Text Extraction from Markdown** – The `markdown` library parses Markdown source and strips markup to produce clean plain text for AI submission.
 - **Text Extraction from TXT** – Plain text files are read with encoding detection and minimal cleanup.
 - **DOCX Document Generation** – `python-docx` populates official admin-uploaded template DOCX files with AI-extracted and user-supplemented section content, preserving all styles, fonts, headers, footers, page numbering, and branding.
@@ -137,7 +137,7 @@ The AI pipeline is a **linear, synchronous process** coordinated by the backend.
 
 | Step | Executor | Description |
 |---|---|---|
-| 1. Document Content Extraction | Python (deterministic) | Extract raw text from the uploaded file using the appropriate processor (python-docx, PyMuPDF, markdown lib, plain text). |
+| 1. Document Content Extraction | Python (deterministic) | Extract raw text from the uploaded file using the appropriate processor (python-docx, pdfplumber, markdown lib, plain text). |
 | 2. Content Preprocessing | Python (deterministic) | Clean whitespace, normalise encoding, remove binary artefacts, truncate to model token limits while preserving section structure. |
 | 3. AI Submission | AI (External LLM) | Send the preprocessed document text alongside the template's section definitions and a strict system prompt instructing the LLM to return structured JSON only. |
 | 4. Structured JSON Response | AI (External LLM) | The LLM returns a JSON object whose keys correspond to template section identifiers and whose values are the extracted content strings or null. |
@@ -249,14 +249,14 @@ backend/
 │   │
 │   ├── ai/                        # AI provider integration
 │   │   ├── base_provider.py       # Abstract base class for AI providers
-│   │   ├── openai_provider.py     # OpenAI implementation
+│   │   ├── gemini.py              # Google Gemini implementation (REST via httpx)
 │   │   ├── provider_factory.py    # Provider selection from config
 │   │   └── schemas.py             # AI request/response Pydantic schemas
 │   │
 │   ├── processors/                # Document content extraction
 │   │   ├── base_processor.py      # Abstract processor
 │   │   ├── docx_processor.py      # DOCX extraction (python-docx)
-│   │   ├── pdf_processor.py       # PDF extraction (PyMuPDF)
+│   │   ├── pdf_processor.py       # PDF extraction (pdfplumber)
 │   │   ├── markdown_processor.py  # Markdown extraction
 │   │   ├── txt_processor.py       # Plain text processing
 │   │   └── processor_factory.py   # Select processor by file type
@@ -298,7 +298,7 @@ backend/
 | `models/` | SQLAlchemy declarative ORM models representing database tables. No business logic here. |
 | `schemas/` | Pydantic models used for API request bodies, query parameters, and response serialisation. Separate from ORM models. |
 | `services/` | All business logic lives here. Services are plain Python classes/functions called by routers. Services call models and AI/processors. |
-| `ai/` | Abstraction over the external AI provider. `base_provider.py` defines the interface; `openai_provider.py` implements it. Easy to swap providers. |
+| `ai/` | Abstraction over the external AI provider. `base_provider.py` defines the interface; `gemini.py` implements it. Easy to swap providers. |
 | `processors/` | Stateless document content extractors. Each implements `base_processor.py`. The factory selects the right one by MIME type. |
 | `generators/` | Document output renderers. `docx_generator.py` populates templates; `pdf_exporter.py` shells out to LibreOffice headless. |
 | `core/` | Cross-cutting utilities: JWT and bcrypt (`security.py`), custom HTTP exceptions (`exceptions.py`), structured logging (`logging.py`), and shared constants. |
@@ -674,7 +674,7 @@ All runtime secrets and environment-specific configuration are supplied via envi
 | PostgreSQL | Relational database — JSONB support, robustness, ACID compliance | MySQL (weaker JSONB), MongoDB (no relational integrity) |
 | SQLAlchemy + Alembic | ORM + schema migration management | Django ORM (tied to Django), Tortoise ORM (smaller ecosystem) |
 | python-docx | DOCX reading and generation — official Open XML manipulation | ReportLab (PDF-only, different format), Pandoc (subprocess, less control) |
-| PyMuPDF | PDF text extraction — fast, accurate, good table handling | pdfplumber (slower), PyPDF2 (poor accuracy on complex PDFs) |
+| pdfplumber | PDF text extraction — MIT licence, per-character font data for heading detection | PyMuPDF (AGPL, heavy deps; see TD-013a), PyPDF2 (poor accuracy on complex PDFs) |
 | LibreOffice headless | DOCX-to-PDF export — highest fidelity formatting preservation | WeasyPrint (HTML-to-PDF, loses DOCX fidelity), wkhtmltopdf (HTML-only, unmaintained) |
 | JWT | Stateless authentication — no server-side session storage required | Session cookies (stateful, requires shared session store), OAuth-only (requires external IdP) |
 | Docker Compose | Local development and simple production deployment | Kubernetes (overkill for current scale; noted as future migration path) |

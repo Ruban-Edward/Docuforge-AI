@@ -43,12 +43,13 @@ echo "Running database seeder..."
 PYTHONPATH=/app python3 - <<'PY'
 import asyncio
 from app.database import AsyncSessionLocal
-from app.db.seed import seed_system_roles, seed_default_admin
+from app.db.seed import seed_system_roles, seed_default_admin, seed_default_template
 
 async def main():
     async with AsyncSessionLocal() as db:
         await seed_system_roles(db)
         await seed_default_admin(db)
+        await seed_default_template(db)
 
 asyncio.run(main())
 PY

@@ -1,17 +1,16 @@
 from __future__ import annotations
 
-import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
-from app.api.v1 import admin, auth, departments, templates, users
+from app.api.v1 import admin, auth, departments, documents, templates, users
 from app.config import settings
 from app.core.exceptions import AppException
 from app.database import AsyncSessionLocal, create_db_and_tables
-from app.db.seed import seed_default_admin, seed_system_roles
+from app.db.seed import seed_default_admin, seed_default_template, seed_system_roles
 from app.models import *  # noqa: F401,F403
 
 
@@ -20,20 +19,13 @@ async def initialize_database() -> None:
     async with AsyncSessionLocal() as db:
         await seed_system_roles(db)
         await seed_default_admin(db)
+        await seed_default_template(db)
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     await initialize_database()
     yield
-
-
-try:
-    asyncio.run(initialize_database())
-except RuntimeError:
-    # Runtime already has an event loop (e.g. tests or uvicorn), so the app
-    # lifespan will initialize the database when the server starts.
-    pass
 
 
 app = FastAPI(
@@ -78,6 +70,7 @@ app.include_router(auth.router, prefix=settings.API_V1_STR)
 app.include_router(users.router, prefix=settings.API_V1_STR)
 app.include_router(departments.router, prefix=settings.API_V1_STR)
 app.include_router(templates.router, prefix=settings.API_V1_STR)
+app.include_router(documents.router, prefix=settings.API_V1_STR)
 app.include_router(admin.router, prefix=settings.API_V1_STR)
 
 

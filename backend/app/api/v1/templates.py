@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-from uuid import UUID
+import asyncio
+import io
+from pathlib import Path
+from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Body, Depends, Query
+from fastapi import APIRouter, Body, Depends, File, Query, UploadFile
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.core.exceptions import ConflictException, ForbiddenException, NotFoundException, ValidationException
+from app.services.extraction import ExtractionError
+from app.services.extraction.docx_extractor import check_docx_package
 from app.database import get_db
 from app.dependencies import get_current_user, require_roles
 from app.models.template import DocumentTemplate, TemplateSection, TemplateVersion
@@ -246,30 +252,8 @@ async def create_template_section(
     return TemplateSectionOut.model_validate(section)
 
 
-@router.put("/{template_id}/versions/{version_id}/sections/{section_id}", response_model=TemplateSectionOut)
-async def update_template_section(
-    template_id: UUID,
-    version_id: UUID,
-    section_id: UUID,
-    payload: TemplateSectionUpdate,
-    db: AsyncSession = Depends(get_db),
-    current_user: object = Depends(require_roles("super_admin", "admin")),
-):
-    version = await db.get(TemplateVersion, version_id)
-    if version is None or version.template_id != template_id:
-        raise NotFoundException(message="Template version not found")
-    if version.is_published:
-        raise ForbiddenException(message="Published template versions are immutable")
-    section = await db.get(TemplateSection, section_id)
-    if section is None or section.template_version_id != version_id:
-        raise NotFoundException(message="Template section not found")
-    for field, value in payload.model_dump(exclude_unset=True).items():
-        setattr(section, field, value)
-    await db.commit()
-    await db.refresh(section)
-    return TemplateSectionOut.model_validate(section)
-
-
+# Must be registered before the /sections/{section_id} PUT route, otherwise
+# FastAPI matches "reorder" as a section_id and rejects it with a 422.
 @router.put("/{template_id}/versions/{version_id}/sections/reorder")
 async def reorder_template_sections(
     template_id: UUID,
@@ -295,6 +279,30 @@ async def reorder_template_sections(
     return {"message": "Template sections reordered successfully"}
 
 
+@router.put("/{template_id}/versions/{version_id}/sections/{section_id}", response_model=TemplateSectionOut)
+async def update_template_section(
+    template_id: UUID,
+    version_id: UUID,
+    section_id: UUID,
+    payload: TemplateSectionUpdate,
+    db: AsyncSession = Depends(get_db),
+    current_user: object = Depends(require_roles("super_admin", "admin")),
+):
+    version = await db.get(TemplateVersion, version_id)
+    if version is None or version.template_id != template_id:
+        raise NotFoundException(message="Template version not found")
+    if version.is_published:
+        raise ForbiddenException(message="Published template versions are immutable")
+    section = await db.get(TemplateSection, section_id)
+    if section is None or section.template_version_id != version_id:
+        raise NotFoundException(message="Template section not found")
+    for field, value in payload.model_dump(exclude_unset=True).items():
+        setattr(section, field, value)
+    await db.commit()
+    await db.refresh(section)
+    return TemplateSectionOut.model_validate(section)
+
+
 @router.delete("/{template_id}/versions/{version_id}/sections/{section_id}")
 async def delete_template_section(
     template_id: UUID,
@@ -314,3 +322,81 @@ async def delete_template_section(
     await db.delete(section)
     await db.commit()
     return {"message": "Template section deleted successfully"}
+
+
+# --- base document (styling for generated files) -----------------------------------
+
+MAX_BASE_DOCUMENT_BYTES = 10 * 1024 * 1024
+
+
+def _validate_base_document(data: bytes, filename: str) -> None:
+    if not filename.lower().endswith(".docx"):
+        raise ValidationException("Upload a Word .docx file.")
+    if len(data) > MAX_BASE_DOCUMENT_BYTES:
+        raise ValidationException("The base document must be 10 MB or smaller.")
+    try:
+        check_docx_package(data, 100 * 1024 * 1024)
+        from docx import Document as load_docx
+
+        load_docx(io.BytesIO(data))
+    except ExtractionError as exc:
+        raise ValidationException(exc.message) from None
+    except Exception:
+        raise ValidationException("This file could not be opened as a Word document.") from None
+
+
+async def _get_version(db: AsyncSession, template_id: UUID, version_id: UUID) -> TemplateVersion:
+    version = await db.get(TemplateVersion, version_id)
+    if version is None or version.template_id != template_id:
+        raise NotFoundException(message="Template version not found")
+    return version
+
+
+def _remove_stored(relative: str | None) -> None:
+    if relative:
+        root = Path(settings.STORAGE_ROOT).resolve()
+        path = (root / relative).resolve()
+        if root in path.parents:
+            path.unlink(missing_ok=True)
+
+
+@router.post("/{template_id}/versions/{version_id}/base-document", response_model=TemplateVersionOut)
+async def upload_base_document(
+    template_id: UUID,
+    version_id: UUID,
+    file: UploadFile = File(..., description="A .docx whose styles, header/footer and page setup generated documents will use"),
+    db: AsyncSession = Depends(get_db),
+    current_user: object = Depends(require_roles("super_admin", "admin")),
+):
+    """Set the Word file that gives generated documents their look (fonts, heading styles,
+    header/footer, logo, page setup). Its body text is ignored. Allowed on published
+    versions too: it changes styling only, never the section structure."""
+    version = await _get_version(db, template_id, version_id)
+    data = await file.read(MAX_BASE_DOCUMENT_BYTES + 1)
+    _validate_base_document(data, file.filename or "")
+
+    relative = f"templates/{uuid4().hex}.docx"
+    path = Path(settings.STORAGE_ROOT) / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    await asyncio.to_thread(path.write_bytes, data)
+    previous, version.file_url = version.file_url, relative
+    await db.commit()
+    await db.refresh(version)
+    _remove_stored(previous)  # already-generated files are self-contained and unaffected
+    return TemplateVersionOut.model_validate(version)
+
+
+@router.delete("/{template_id}/versions/{version_id}/base-document", response_model=TemplateVersionOut)
+async def remove_base_document(
+    template_id: UUID,
+    version_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: object = Depends(require_roles("super_admin", "admin")),
+):
+    """Go back to the built-in default styling."""
+    version = await _get_version(db, template_id, version_id)
+    previous, version.file_url = version.file_url, None
+    await db.commit()
+    await db.refresh(version)
+    _remove_stored(previous)
+    return TemplateVersionOut.model_validate(version)

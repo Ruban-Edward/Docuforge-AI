@@ -38,6 +38,14 @@ class ContentSource(str, Enum):
     USER_PROVIDED = "user_provided"
     AI_PLUS_USER = "ai_plus_user"
     SKIPPED = "skipped"
+    NONE = "none"
+
+
+class SectionStatus(str, Enum):
+    MAPPED = "mapped"  # AI found content in the submission
+    MISSING = "missing"  # nothing found; the developer must fill (required) or may skip (optional)
+    FILLED = "filled"  # the developer wrote or edited it
+    SKIPPED = "skipped"  # optional section the developer chose to leave out
 
 
 class ReviewStatus(str, Enum):
@@ -89,6 +97,8 @@ class ErrorCode(str, Enum):
     RESOURCE_ALREADY_EXISTS = "RESOURCE_ALREADY_EXISTS"
     INVALID_FILE_TYPE = "INVALID_FILE_TYPE"
     FILE_TOO_LARGE = "FILE_TOO_LARGE"
+    CONTENT_TOO_LARGE = "CONTENT_TOO_LARGE"
+    EXTRACTION_FAILED = "EXTRACTION_FAILED"
 
     # Templates & Sections
     TEMPLATE_NOT_FOUND = "TEMPLATE_NOT_FOUND"

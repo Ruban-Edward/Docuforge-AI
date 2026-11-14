@@ -2,7 +2,7 @@
 
 > **Platform:** AI-powered documentation standardisation platform
 >
-> **Stack:** React + TypeScript + Vite + Tailwind + shadcn/ui · Python + FastAPI + Pydantic + SQLAlchemy + Alembic · PostgreSQL · LLM API · python-docx + PyMuPDF + LibreOffice headless · Docker + Docker Compose
+> **Stack:** React + TypeScript + Vite + Tailwind + shadcn/ui · Python + FastAPI + Pydantic + SQLAlchemy + Alembic · PostgreSQL · LLM API · python-docx + pdfplumber + LibreOffice headless · Docker + Docker Compose
 
 ---
 
@@ -116,7 +116,7 @@
 - Implement a secure file upload endpoint with strict MIME type and size validation.
 - Implement pluggable text extractors for DOCX, PDF, Markdown, and plain text.
 - Design and implement a provider-independent AI abstraction layer.
-- Implement a concrete LLM provider (OpenAI or equivalent) using structured JSON output mode.
+- Implement a concrete LLM provider (Google Gemini; see TD-006a) using structured JSON output mode.
 - Validate all AI responses against Pydantic schemas before persistence.
 - Implement background AI processing job tracking and status polling.
 - Implement a paste-content (raw text) ingestion endpoint as an alternative to file upload.
@@ -134,12 +134,12 @@
 
 1. Implement `POST /documents/upload` endpoint: validate MIME type against an allowlist (`application/vnd.openxmlformats-officedocument.wordprocessingml.document`, `application/pdf`, `text/markdown`, `text/plain`), reject disallowed types with 422, store file with a UUID filename to a configured storage directory, create a `documents` DB record.
 2. Implement `DocxProcessor` using `python-docx` to extract full text and heading-structured content from `.docx` files.
-3. Implement `PdfProcessor` using `PyMuPDF` (`fitz`) to extract text page by page, with basic heading heuristics.
+3. Implement `PdfProcessor` using `pdfplumber` to extract text page by page, with basic heading heuristics.
 4. Implement `MarkdownProcessor` to parse Markdown headings and body content.
 5. Implement `TxtProcessor` for plain-text ingestion with paragraph segmentation.
 6. Implement `ProcessorFactory` selecting the correct processor by MIME type.
 7. Implement `BaseAIProvider` abstract class defining the `extract(text, template_schema) -> AIExtractionResult` interface.
-8. Implement a concrete `OpenAIProvider` (or equivalent LLM provider) calling the chat completions API in JSON mode with a structured prompt derived from the target template's section keys.
+8. Implement a concrete `GeminiProvider` (see TD-006a) calling the chat completions API in JSON mode with a structured prompt derived from the target template's section keys.
 9. Implement `ProviderFactory` selecting the active provider from application configuration.
 10. Define `AIExtractionResult` and per-section Pydantic schemas for AI response validation; raise `AIResponseValidationError` on schema mismatch.
 11. Implement `AIProcessingService` orchestrating the full pipeline: extract text → preprocess/truncate → submit to AI provider → validate response → persist extracted sections to `ai_processing_jobs` and `document_sections` staging tables.
@@ -161,7 +161,7 @@
 ### Dependencies
 
 - Phase 1 must be complete: database schema, document model, authenticated API, and template management must all be in place.
-- LLM API credentials (e.g., `OPENAI_API_KEY`) must be available in the environment.
+- LLM API credentials (`AI_PROVIDER_API_KEY`, a Google Gemini key) must be available in the environment.
 
 ### Expected Deliverables
 

@@ -48,7 +48,7 @@ def require_roles(*allowed_roles: str):
         role_name = current_user.role.name if current_user.role else ""
         if role_name in allowed_roles or "*" in (current_user.role.permissions if current_user.role else []):
             return current_user
-        raise ForbiddenException(message=f"Role '{role_name}' is not permitted", status_code=status.HTTP_403_FORBIDDEN)
+        raise ForbiddenException(message=f"Role '{role_name}' is not permitted")
 
     return dependency
 
@@ -58,6 +58,18 @@ def require_permissions(*required_permissions: str):
         permissions = set(current_user.role.permissions if current_user.role else [])
         if "*" in permissions or all(permission in permissions for permission in required_permissions):
             return current_user
-        raise ForbiddenException(message="Missing required permissions", status_code=status.HTTP_403_FORBIDDEN)
+        raise ForbiddenException(message="Missing required permissions")
 
     return dependency
+
+
+def get_ai_provider_dependency():
+    """The configured AI provider. Overridden in tests with a fake."""
+    from app.core.constants import ErrorCode
+    from app.core.exceptions import AppException
+    from app.services.ai import AINotConfiguredError, get_ai_provider
+
+    try:
+        return get_ai_provider()
+    except AINotConfiguredError as exc:
+        raise AppException(exc.message, ErrorCode.SERVICE_UNAVAILABLE, status.HTTP_503_SERVICE_UNAVAILABLE) from None

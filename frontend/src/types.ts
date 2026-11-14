@@ -33,3 +33,64 @@ export interface Stats {
   total_documents: number;
   total_departments: number;
 }
+
+export interface OutlineHeading {
+  level: number;
+  text: string;
+}
+
+export interface DocumentSummary {
+  id: string;
+  title: string;
+  status: string;
+  source_type: 'paste' | 'upload' | string;
+  template_id?: string | null;
+  template_version_id?: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface DocumentDetail extends DocumentSummary {
+  content?: string | null;
+  outline: OutlineHeading[];
+  character_count: number;
+  word_count: number;
+  warnings: string[];
+}
+
+export type SectionStatus = 'mapped' | 'missing' | 'filled' | 'skipped';
+
+export interface MappedSection {
+  section_key: string;
+  title: string;
+  description?: string | null;
+  is_required: boolean;
+  order_index: number;
+  status: SectionStatus;
+  content?: string | null;
+  confidence?: 'high' | 'medium' | 'low' | null;
+  evidence: string[];
+  evidence_verified?: boolean | null;
+}
+
+export interface DocumentSections {
+  document_id: string;
+  template_id?: string | null;
+  template_version_id?: string | null;
+  sections: MappedSection[];
+  missing_required: string[];
+  missing_optional: string[];
+  unmapped_content: string[];
+  ready_for_generation: boolean;
+  model?: string | null;
+  usage?: { input_tokens: number; output_tokens: number } | null;
+  warnings: string[];
+}
+
+export interface DocumentVersion {
+  version_number: number;
+  file_name: string;
+  size_bytes: number;
+  section_count: number;
+  created_at: string;
+}

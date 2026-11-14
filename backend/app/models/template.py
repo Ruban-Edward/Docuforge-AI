@@ -58,6 +58,8 @@ class TemplateSection(Base, PrimaryKeyMixin, TimestampMixin):
     )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     section_key: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
+    # What belongs in this section. Shown to users and sent to the AI as mapping guidance.
+    description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     section_type: Mapped[str] = mapped_column(String(50), default="text", nullable=False)
     content_type: Mapped[str] = mapped_column(String(50), default="text", nullable=False)
     content: Mapped[Optional[str]] = mapped_column(Text, nullable=True)

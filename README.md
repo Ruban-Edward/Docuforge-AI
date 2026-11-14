@@ -50,6 +50,20 @@ This starts:
 
 The backend waits for the database health check before continuing startup, and the default admin user is created by the seed process.
 
+## AI configuration
+
+Mapping uses Google Gemini. Put your key in `backend/.env` (gitignored) for local runs, or the root `.env` for Docker Compose:
+
+```bash
+AI_PROVIDER_API_KEY=your-gemini-key
+```
+
+Normal test runs never call the AI. To run the one live check against Gemini:
+
+```bash
+cd backend && RUN_LIVE_AI=1 .venv/bin/python -m pytest tests/test_live_ai.py -v
+```
+
 ## Default credentials
 
 The system auto-seeds an administrative user on first startup:
@@ -90,6 +104,11 @@ The backend exposes versioned routes under `/api/v1`, including:
 - `/api/v1/users`
 - `/api/v1/departments`
 - `/api/v1/templates`
+- `/api/v1/documents` (`/paste`, `/upload`): submit content as text or a .docx/.pdf/.md/.txt file
+- `/api/v1/documents/{id}/map`: AI places the content under the template's sections; `/sections` reads the result
+- `/api/v1/documents/{id}/sections/{key}` (PUT), `/skip`, `/restore`, `/sections/skip-optional`: fill or skip sections
+- `/api/v1/documents/{id}/generate`, `/versions`, `/versions/{n}/download`: produce and download the standardised .docx
+- `/api/v1/templates/{id}/versions/{ver}/base-document` (admin): upload the Word file that styles generated documents
 - `/api/v1/admin/stats`
 
 ## Role model

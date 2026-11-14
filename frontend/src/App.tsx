@@ -1,95 +1,70 @@
-import { createContext, useContext, useEffect, useMemo, useState, type FormEvent } from 'react';
-import { Navigate, NavLink, Outlet, Route, Routes, useLocation } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Navigate, NavLink, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
-import { adminApi, authApi, departmentsApi, templatesApi, usersApi } from './api';
+import { adminApi, departmentsApi, errorMessage, templatesApi, usersApi } from './api';
+import { ADMIN_ROLES, AuthProvider, useAuth } from './auth';
+import DocumentPage from './pages/DocumentPage';
+import DocumentsPage from './pages/DocumentsPage';
+import NewDocumentPage from './pages/NewDocumentPage';
 import type { Department, Stats, Template, User } from './types';
 
-interface AuthContextValue {
-  user: User | null;
-  token: string | null;
-  setUser: (user: User | null) => void;
-  setToken: (token: string | null) => void;
-  logout: () => void;
-}
-
-const AuthContext = createContext<AuthContextValue | undefined>(undefined);
-
 function App() {
-  const [user, setUser] = useState<User | null>(null);
-  const [token, setToken] = useState<string | null>(localStorage.getItem('docuforge_token'));
-
-  useEffect(() => {
-    if (token) localStorage.setItem('docuforge_token', token);
-    else localStorage.removeItem('docuforge_token');
-  }, [token]);
-
-  const value = useMemo<AuthContextValue>(
-    () => ({ user, token, setUser, setToken, logout: () => { setUser(null); setToken(null); } }),
-    [user, token],
-  );
-
   return (
-    <AuthContext.Provider value={value}>
+    <AuthProvider>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
         <Route element={<ProtectedRoute />}>
           <Route path="/" element={<Layout />}>
-            <Route index element={<DashboardPage />} />
-            <Route path="users" element={<UsersPage />} />
-            <Route path="departments" element={<DepartmentsPage />} />
+            <Route index element={<DocumentsPage />} />
+            <Route path="documents/new" element={<NewDocumentPage />} />
+            <Route path="documents/:id" element={<DocumentPage />} />
             <Route path="templates" element={<TemplatesPage />} />
-            <Route path="settings" element={<SettingsPage />} />
+            <Route element={<AdminRoute />}>
+              <Route path="dashboard" element={<DashboardPage />} />
+              <Route path="users" element={<UsersPage />} />
+              <Route path="departments" element={<DepartmentsPage />} />
+              <Route path="settings" element={<SettingsPage />} />
+            </Route>
           </Route>
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </AuthContext.Provider>
+    </AuthProvider>
   );
 }
 
-function useAuth() {
-  const context = useContext(AuthContext);
-  if (!context) throw new Error('AuthContext not found');
-  return context;
-}
-
 function ProtectedRoute() {
-  const { token } = useAuth();
+  const { user, loading } = useAuth();
   const location = useLocation();
-
-  if (!token) {
-    return <Navigate to="/login" replace state={{ from: location }} />;
-  }
-
+  if (loading) return <div className="flex min-h-screen items-center justify-center text-slate-500">Loading…</div>;
+  if (!user) return <Navigate to="/login" replace state={{ from: location }} />;
   return <Outlet />;
 }
 
+function AdminRoute() {
+  const { user } = useAuth();
+  return user && ADMIN_ROLES.includes(user.role_name) ? <Outlet /> : <Navigate to="/" replace />;
+}
+
 function LoginPage() {
-  const { setToken, setUser } = useAuth();
-  const [email, setEmail] = useState('admin@docuforge.ai');
-  const [password, setPassword] = useState('DocuForgeAdmin2026!');
+  const { user, login } = useAuth();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
+  const from = (location.state as { from?: { pathname: string } } | null)?.from?.pathname || '/';
+
+  if (user) return <Navigate to={from} replace />;
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
     setLoading(true);
     try {
-      const payload = await authApi.login(email, password);
-      setToken(payload.access_token);
-      setUser({
-        id: 'seed-admin',
-        email,
-        username: 'admin',
-        full_name: 'System Administrator',
-        role_name: 'super_admin',
-        is_active: true,
-        is_verified: true,
-      });
-      toast.success('Login successful');
-      window.location.href = '/';
-    } catch {
-      toast.error('Invalid email or password');
-    } finally {
+      await login(email, password);
+      navigate(from, { replace: true });
+    } catch (error) {
+      toast.error(errorMessage(error, 'Invalid email or password'));
       setLoading(false);
     }
   };
@@ -100,16 +75,16 @@ function LoginPage() {
         <h1 className="mb-2 text-2xl font-bold text-slate-900">DocuForge AI</h1>
         <p className="mb-6 text-sm text-slate-600">Sign in to continue</p>
         <form onSubmit={handleSubmit} className="space-y-4">
-          <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">Email</label>
-            <input value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500" />
-          </div>
-          <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700">Password</label>
-            <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500" />
-          </div>
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium text-slate-700">Email</span>
+            <input type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500" />
+          </label>
+          <label className="block">
+            <span className="mb-1 block text-sm font-medium text-slate-700">Password</span>
+            <input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} className="w-full rounded-lg border border-slate-300 px-3 py-2 focus:border-blue-500" />
+          </label>
           <button type="submit" disabled={loading} className="w-full rounded-lg bg-blue-600 px-4 py-2 font-semibold text-white hover:bg-blue-700 disabled:opacity-50">
-            {loading ? 'Signing in...' : 'Sign in'}
+            {loading ? 'Signing in…' : 'Sign in'}
           </button>
         </form>
       </div>
@@ -119,24 +94,31 @@ function LoginPage() {
 
 function Layout() {
   const { logout, user } = useAuth();
+  const isAdmin = Boolean(user && ADMIN_ROLES.includes(user.role_name));
   const navItems = [
-    { to: '/', label: 'Dashboard' },
-    { to: '/users', label: 'Users' },
-    { to: '/departments', label: 'Departments' },
+    { to: '/', label: 'My documents' },
+    { to: '/documents/new', label: 'New document' },
     { to: '/templates', label: 'Templates' },
-    { to: '/settings', label: 'Settings' },
+    ...(isAdmin
+      ? [
+          { to: '/dashboard', label: 'Dashboard' },
+          { to: '/users', label: 'Users' },
+          { to: '/departments', label: 'Departments' },
+          { to: '/settings', label: 'Settings' },
+        ]
+      : []),
   ];
 
   return (
     <div className="flex min-h-screen bg-slate-100 text-slate-900">
-      <aside className="w-64 bg-slate-900 text-white">
+      <aside className="hidden w-60 shrink-0 bg-slate-900 text-white md:block">
         <div className="px-6 py-5 text-xl font-bold">DocuForge AI</div>
         <nav className="space-y-1 px-3">
           {navItems.map((item) => (
             <NavLink
               key={item.to}
               to={item.to}
-              end={item.to === '/'}
+              end
               className={({ isActive }) => `block rounded-lg px-3 py-2 text-sm font-medium ${isActive ? 'bg-slate-700 text-white' : 'text-slate-300 hover:bg-slate-800'}`}
             >
               {item.label}
@@ -144,12 +126,18 @@ function Layout() {
           ))}
         </nav>
       </aside>
-      <div className="flex-1">
-        <header className="flex items-center justify-between border-b border-slate-200 bg-white px-6 py-4">
-          <div className="text-sm text-slate-500">Phase 1 Workspace</div>
-          <div className="flex items-center gap-3">
-            <span className="text-sm font-medium text-slate-700">{user?.full_name || user?.email}</span>
-            <button onClick={logout} className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700">Logout</button>
+      <div className="min-w-0 flex-1">
+        <header className="flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3">
+          <nav className="flex gap-3 text-sm md:hidden">
+            {navItems.slice(0, 2).map((item) => (
+              <NavLink key={item.to} to={item.to} end className="font-medium text-slate-700">{item.label}</NavLink>
+            ))}
+          </nav>
+          <div className="ml-auto flex items-center gap-3">
+            <span className="text-sm text-slate-700">
+              {user?.full_name || user?.email} <span className="text-slate-400">· {user?.role_name.replace('_', ' ')}</span>
+            </span>
+            <button onClick={logout} className="rounded-lg border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50">Logout</button>
           </div>
         </header>
         <main className="p-6">
@@ -165,10 +153,11 @@ function DashboardPage() {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const run = async () => {
-      try { setStats(await adminApi.stats()); } finally { setLoading(false); }
-    };
-    run();
+    adminApi
+      .stats()
+      .then(setStats)
+      .catch((error) => toast.error(errorMessage(error, 'Unable to load stats')))
+      .finally(() => setLoading(false));
   }, []);
 
   const cards = [
@@ -181,7 +170,7 @@ function DashboardPage() {
   return (
     <div>
       <h2 className="mb-6 text-2xl font-bold">Dashboard</h2>
-      {loading ? <div>Loading...</div> : (
+      {loading ? <div>Loading…</div> : (
         <div className="grid gap-4 md:grid-cols-4">
           {cards.map((card) => (
             <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
@@ -198,10 +187,7 @@ function DashboardPage() {
 function UsersPage() {
   const [users, setUsers] = useState<User[]>([]);
   useEffect(() => {
-    const run = async () => {
-      try { setUsers(await usersApi.list()); } catch { toast.error('Unable to load users'); }
-    };
-    run();
+    usersApi.list().then(setUsers).catch((error) => toast.error(errorMessage(error, 'Unable to load users')));
   }, []);
 
   return (
@@ -220,10 +206,7 @@ function UsersPage() {
 function DepartmentsPage() {
   const [departments, setDepartments] = useState<Department[]>([]);
   useEffect(() => {
-    const run = async () => {
-      try { setDepartments(await departmentsApi.list()); } catch { toast.error('Unable to load departments'); }
-    };
-    run();
+    departmentsApi.list().then(setDepartments).catch((error) => toast.error(errorMessage(error, 'Unable to load departments')));
   }, []);
 
   return (<div><h2 className="mb-6 text-2xl font-bold">Departments</h2><div className="space-y-3">{departments.map((department) => <div key={department.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="font-semibold">{department.name}</div><div className="text-sm text-slate-500">{department.code || 'No code'}</div></div>)}</div></div>);
@@ -232,10 +215,7 @@ function DepartmentsPage() {
 function TemplatesPage() {
   const [templates, setTemplates] = useState<Template[]>([]);
   useEffect(() => {
-    const run = async () => {
-      try { setTemplates(await templatesApi.list()); } catch { toast.error('Unable to load templates'); }
-    };
-    run();
+    templatesApi.list().then(setTemplates).catch((error) => toast.error(errorMessage(error, 'Unable to load templates')));
   }, []);
 
   return (<div><h2 className="mb-6 text-2xl font-bold">Templates</h2><div className="grid gap-4 md:grid-cols-2">{templates.map((template) => <div key={template.id} className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm"><div className="text-lg font-semibold">{template.name}</div><div className="mt-1 text-sm text-slate-500">{template.code}</div><div className="mt-3 text-sm text-slate-600">{template.description || 'No description'}</div></div>)}</div></div>);
