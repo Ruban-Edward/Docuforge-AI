@@ -43,6 +43,7 @@ export interface DocumentSummary {
   id: string;
   title: string;
   status: string;
+  review_status?: string;
   source_type: 'paste' | 'upload' | string;
   template_id?: string | null;
   template_version_id?: string | null;
@@ -90,7 +91,19 @@ export interface DocumentSections {
 export interface DocumentVersion {
   version_number: number;
   file_name: string;
+  pdf_file_name?: string;
   size_bytes: number;
   section_count: number;
+  created_at: string;
+}
+
+export interface ReviewRecord {
+  id: string;
+  document_id: string;
+  reviewer_id: string;
+  version_id?: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'changes_requested';
+  comment?: string | null;
+  reviewed_at?: string | null;
   created_at: string;
 }

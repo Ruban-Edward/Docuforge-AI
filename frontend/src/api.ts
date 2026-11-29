@@ -4,6 +4,7 @@ import type {
   DocumentSections,
   DocumentSummary,
   DocumentVersion,
+  ReviewRecord,
   Template,
   User,
 } from './types';
@@ -170,4 +171,29 @@ export const documentsApi = {
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   },
+  downloadPdf: async (id: string, version: DocumentVersion) => {
+    const { data } = await api.get(`${docs}/${id}/versions/${version.version_number}/pdf`, {
+      responseType: 'blob',
+      timeout: 120_000,
+    });
+    const url = URL.createObjectURL(data as Blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = version.pdf_file_name || `document-v${version.version_number}.pdf`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  },
+  submitReview: async (id: string): Promise<ReviewRecord> =>
+    (await api.post(`${docs}/${id}/submit-review`)).data,
+  reviews: async (id: string): Promise<ReviewRecord[]> =>
+    (await api.get(`${docs}/${id}/reviews`)).data,
+  resolveReview: async (
+    id: string,
+    reviewId: string,
+    status: 'approved' | 'rejected' | 'changes_requested',
+    comment?: string,
+  ): Promise<ReviewRecord> =>
+    (await api.post(`${docs}/${id}/reviews/${reviewId}/resolve`, { status, comment })).data,
 };
