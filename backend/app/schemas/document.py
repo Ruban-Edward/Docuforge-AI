@@ -5,6 +5,7 @@ from typing import Optional
 from uuid import UUID
 
 from pydantic import BaseModel, Field
+from typing import Literal
 
 
 class DocumentPaste(BaseModel):
@@ -22,6 +23,7 @@ class DocumentSummary(BaseModel):
     id: UUID
     title: str
     status: str
+    review_status: str = "pending"
     source_type: str
     template_id: Optional[UUID] = None
     template_version_id: Optional[UUID] = None
@@ -93,6 +95,23 @@ class SectionContentUpdate(BaseModel):
 class DocumentVersionOut(BaseModel):
     version_number: int
     file_name: str
+    pdf_file_name: Optional[str] = None
     size_bytes: int
     section_count: int
     created_at: UTCDateTime
+
+
+class ReviewRecordOut(BaseModel):
+    id: UUID
+    document_id: UUID
+    reviewer_id: UUID
+    version_id: Optional[UUID] = None
+    status: str
+    comment: Optional[str] = None
+    reviewed_at: Optional[UTCDateTime] = None
+    created_at: UTCDateTime
+
+
+class ReviewDecision(BaseModel):
+    status: Literal["approved", "rejected", "changes_requested"]
+    comment: Optional[str] = Field(default=None, max_length=10_000)

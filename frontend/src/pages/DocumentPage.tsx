@@ -2,7 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import { documentsApi, errorMessage } from '../api';
-import type { DocumentDetail, DocumentSections, DocumentVersion, MappedSection } from '../types';
+import { useAuth } from '../auth';
+import type { DocumentDetail, DocumentSections, DocumentVersion, MappedSection, ReviewRecord } from '../types';
 
 export default function DocumentPage() {
   const { id = '' } = useParams();
@@ -15,6 +16,8 @@ export default function DocumentPage() {
   const [mapError, setMapError] = useState<string | null>(null);
   const [showOriginal, setShowOriginal] = useState(false);
   const [versions, setVersions] = useState<DocumentVersion[]>([]);
+  const [reviews, setReviews] = useState<ReviewRecord[]>([]);
+  const { user } = useAuth();
   const autoMapStarted = useRef(false);
 
   const runMapping = useCallback(
@@ -36,12 +39,13 @@ export default function DocumentPage() {
 
   useEffect(() => {
     let cancelled = false;
-    Promise.all([documentsApi.get(id), documentsApi.sections(id), documentsApi.versions(id)])
-      .then(([detail, sections, history]) => {
+    Promise.all([documentsApi.get(id), documentsApi.sections(id), documentsApi.versions(id), documentsApi.reviews(id)])
+      .then(([detail, sections, history, reviewHistory]) => {
         if (cancelled) return;
         setDoc(detail);
         setState(sections);
         setVersions(history);
+        setReviews(reviewHistory);
         const wantsAutoMap = (location.state as { autoMap?: boolean } | null)?.autoMap;
         if (wantsAutoMap && sections.sections.length === 0 && !autoMapStarted.current) {
           autoMapStarted.current = true; // StrictMode runs effects twice in dev: map only once
@@ -79,16 +83,20 @@ export default function DocumentPage() {
 
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <Link to="/" className="text-sm text-slate-500 hover:text-slate-700">← My documents</Link>
-          <h2 className="mt-1 text-2xl font-bold">{doc.title}</h2>
-          <p className="text-sm text-slate-500">
-            {doc.source_type === 'upload' ? 'Uploaded file' : 'Pasted text'} · {doc.word_count.toLocaleString()} words
+          <Link to="/" className="inline-flex items-center text-xs font-semibold text-slate-500 hover:text-indigo-700">
+            <svg viewBox="0 0 24 24" fill="none" className="mr-1 h-4 w-4" aria-hidden="true"><path d="m15 5-7 7 7 7" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
+            My documents
+          </Link>
+          <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">{doc.title}</h1>
+          <p className="mt-1 text-sm text-slate-500">
+            {doc.source_type === 'upload' ? 'Uploaded file' : 'Pasted text'} · {doc.word_count.toLocaleString()} words · {doc.outline.length} sections detected
           </p>
         </div>
         {mapped && !mapping && (
-          <button onClick={remap} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50">
+          <button onClick={remap} className="secondary-button h-10 px-3.5 text-sm">
+            <svg viewBox="0 0 24 24" fill="none" className="mr-2 h-4 w-4" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.34 5.66M20 11V5m0 6h-6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round"/></svg>
             Re-run AI mapping
           </button>
         )}
@@ -139,6 +147,9 @@ export default function DocumentPage() {
               onChange={setState}
               versions={versions}
               onGenerated={(v) => setVersions((prev) => [v, ...prev])}
+              reviews={reviews}
+              onReview={(review) => setReviews((prev) => [review, ...prev.filter((item) => item.id !== review.id)])}
+              canReview={Boolean(user && ['super_admin', 'admin', 'manager'].includes(user.role_name))}
             />
 
             {state.unmapped_content.length > 0 && (
@@ -174,6 +185,9 @@ function ProgressPanel({
   onChange,
   versions,
   onGenerated,
+  reviews,
+  onReview,
+  canReview,
 }: {
   state: DocumentSections;
   requiredDone: number;
@@ -182,9 +196,15 @@ function ProgressPanel({
   onChange: (s: DocumentSections) => void;
   versions: DocumentVersion[];
   onGenerated: (v: DocumentVersion) => void;
+  reviews: ReviewRecord[];
+  onReview: (review: ReviewRecord) => void;
+  canReview: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [generating, setGenerating] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewComment, setReviewComment] = useState('');
 
   const generate = async () => {
     setGenerating(true);
@@ -205,6 +225,37 @@ function ProgressPanel({
       await documentsApi.download(documentId, version);
     } catch (error) {
       toast.error(errorMessage(error, 'Download failed'));
+    }
+  };
+  const downloadPdf = async (version: DocumentVersion) => {
+    try {
+      await documentsApi.downloadPdf(documentId, version);
+    } catch (error) {
+      toast.error(errorMessage(error, 'PDF download failed'));
+    }
+  };
+  const submitReview = async () => {
+    setReviewBusy(true);
+    try {
+      onReview(await documentsApi.submitReview(documentId));
+      toast.success('Submitted for review');
+    } catch (error) {
+      toast.error(errorMessage(error, 'Could not submit for review'));
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+  const resolveReview = async (review: ReviewRecord, status: 'approved' | 'rejected' | 'changes_requested') => {
+    setReviewBusy(true);
+    try {
+      const resolved = await documentsApi.resolveReview(documentId, review.id, status, reviewComment.trim() || undefined);
+      onReview(resolved);
+      setReviewComment('');
+      toast.success(status === 'approved' ? 'Document approved' : status === 'rejected' ? 'Document rejected' : 'Changes requested');
+    } catch (error) {
+      toast.error(errorMessage(error, 'Could not resolve review'));
+    } finally {
+      setReviewBusy(false);
     }
   };
   const skipRemaining = async () => {
@@ -258,19 +309,96 @@ function ProgressPanel({
       >
         {generating ? 'Generating…' : versions.length ? 'Generate new version (.docx)' : 'Generate document (.docx)'}
       </button>
+      {versions.length > 0 && !reviews.some((review) => review.status === 'pending') && (
+        <button
+          onClick={submitReview}
+          disabled={reviewBusy}
+          className="mt-2 w-full rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+        >
+          {reviewBusy ? 'Submitting…' : 'Submit latest version for review'}
+        </button>
+      )}
+      {reviews.length > 0 && (
+        <div className="mt-4 border-t border-slate-100 pt-3">
+          <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Review history</h4>
+          <ul className="mt-2 space-y-2">
+            {reviews.map((review) => (
+              <li key={review.id} className="rounded-lg bg-slate-50 p-2 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-medium capitalize text-slate-700">{review.status.replace('_', ' ')}</span>
+                  <span className="text-xs text-slate-400">{new Date(review.created_at).toLocaleDateString()}</span>
+                </div>
+                {review.comment && <p className="mt-1 text-slate-600">{review.comment}</p>}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {canReview && reviews.some((review) => review.status === 'pending') && (
+        <div className="mt-4 rounded-lg border border-amber-200 bg-amber-50 p-3">
+          <h4 className="text-sm font-semibold text-amber-900">Pending approval</h4>
+          <textarea
+            value={reviewComment}
+            onChange={(event) => setReviewComment(event.target.value)}
+            rows={3}
+            placeholder="Review comment (optional)"
+            className="mt-2 w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm"
+          />
+          {(() => {
+            const pending = reviews.find((review) => review.status === 'pending');
+            if (!pending) return null;
+            return (
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button onClick={() => resolveReview(pending, 'approved')} disabled={reviewBusy} className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white disabled:opacity-50">Approve</button>
+                <button onClick={() => resolveReview(pending, 'changes_requested')} disabled={reviewBusy} className="rounded-lg border border-amber-400 px-3 py-1.5 text-xs font-semibold text-amber-900 disabled:opacity-50">Request changes</button>
+                <button onClick={() => resolveReview(pending, 'rejected')} disabled={reviewBusy} className="rounded-lg border border-red-300 px-3 py-1.5 text-xs font-semibold text-red-700 disabled:opacity-50">Reject</button>
+              </div>
+            );
+          })()}
+        </div>
+      )}
+      {versions.length > 0 && (
+        <button
+          onClick={() => setShowPreview((value) => !value)}
+          className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+        >
+          {showPreview ? 'Hide document preview' : 'Preview final document'}
+        </button>
+      )}
+
+      {showPreview && (
+        <article className="mt-4 max-h-[32rem] overflow-auto rounded-lg border border-slate-200 bg-slate-50 p-4">
+          <h4 className="text-lg font-bold text-slate-900">Document preview</h4>
+          {state.sections
+            .filter((section) => section.status !== 'skipped' && section.content?.trim())
+            .map((section, index) => (
+              <section key={section.section_key} className="mt-4">
+                <h5 className="font-semibold text-slate-800">{index + 1}. {section.title}</h5>
+                <div className="mt-1 whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{section.content}</div>
+              </section>
+            ))}
+        </article>
+      )}
 
       {versions.length > 0 && (
         <div className="mt-4 border-t border-slate-100 pt-3">
           <h4 className="text-xs font-semibold uppercase tracking-wide text-slate-500">Generated versions</h4>
           <ul className="mt-2 space-y-1">
             {versions.map((v) => (
-              <li key={v.version_number} className="flex items-center justify-between gap-2 text-sm">
+              <li key={v.version_number} className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="text-slate-600">
                   v{v.version_number} · {new Date(v.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}
                 </span>
-                <button onClick={() => download(v)} className="shrink-0 font-medium text-blue-700 hover:text-blue-900">
-                  Download
-                </button>
+                <div className="flex gap-3">
+                  <button onClick={() => download(v)} className="shrink-0 font-medium text-blue-700 hover:text-blue-900">
+                    DOCX
+                  </button>
+                  {v.pdf_file_name && (
+                    <button onClick={() => downloadPdf(v)} className="shrink-0 font-medium text-blue-700 hover:text-blue-900">
+                      PDF
+                    </button>
+                  )}
+                </div>
               </li>
             ))}
           </ul>
@@ -281,7 +409,7 @@ function ProgressPanel({
 }
 
 const STATUS_STYLES: Record<MappedSection['status'], { label: string; chip: string; card: string }> = {
-  mapped: { label: 'Found by AI', chip: 'bg-blue-50 text-blue-700', card: 'border-slate-200' },
+  mapped: { label: 'Found by AI', chip: 'bg-indigo-50 text-indigo-700', card: 'border-slate-200' },
   filled: { label: 'Written by you', chip: 'bg-emerald-50 text-emerald-700', card: 'border-slate-200' },
   missing: { label: 'Missing', chip: 'bg-red-50 text-red-700', card: 'border-slate-200' },
   skipped: { label: 'Skipped', chip: 'bg-slate-100 text-slate-500', card: 'border-slate-200 bg-slate-50' },
@@ -333,7 +461,7 @@ function SectionCard({
   return (
     <section
       aria-labelledby={`sec-${section.section_key}`}
-      className={`rounded-xl border bg-white p-5 shadow-sm ${style.card} ${urgent ? 'border-l-4 border-l-red-500' : ''}`}
+      className={`surface rounded-xl p-5 ${style.card} ${urgent ? 'border-l-4 border-l-red-500' : ''}`}
     >
       <div className="flex flex-wrap items-center gap-2">
         <h3 id={`sec-${section.section_key}`} className="font-semibold text-slate-900">

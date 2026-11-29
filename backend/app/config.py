@@ -77,6 +77,16 @@ class Settings(BaseSettings):
         case_sensitive=True,
     )
 
+    def validate_deployment_secrets(self) -> None:
+        if self.ENVIRONMENT.lower() != "production":
+            return
+        if not self.SECRET_KEY or "change-this" in self.SECRET_KEY or len(self.SECRET_KEY) < 32:
+            raise ValueError("SECRET_KEY must be at least 32 characters and changed for production")
+        if not self.INITIAL_ADMIN_PASSWORD or len(self.INITIAL_ADMIN_PASSWORD) < 16:
+            raise ValueError("INITIAL_ADMIN_PASSWORD must contain at least 16 characters for production")
+        if "DocuForgeAdmin2026!" == self.INITIAL_ADMIN_PASSWORD:
+            raise ValueError("INITIAL_ADMIN_PASSWORD must be changed from the development default")
+
 
 settings = Settings()
 

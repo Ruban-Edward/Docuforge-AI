@@ -16,11 +16,11 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
-from app.core.constants import ContentSource, DocumentStatus, ErrorCode, SectionStatus, SourceType
+from app.core.constants import ContentSource, DocumentStatus, ErrorCode, ReviewStatus, SectionStatus, SourceType
 from app.core.exceptions import AppException, ConflictException, ForbiddenException, NotFoundException, ValidationException
 from app.database import get_db
-from app.dependencies import get_ai_provider_dependency, get_current_user
-from app.models.audit import AIProcessingJob, AIUsageRecord
+from app.dependencies import get_ai_provider_dependency, get_current_user, require_roles
+from app.models.audit import AIProcessingJob, AIUsageRecord, AuditLog, ReviewRecord
 from app.models.document import Document, DocumentSection, DocumentVersion
 from app.models.template import DocumentTemplate, TemplateSection, TemplateVersion
 from app.models.user import User
@@ -34,6 +34,8 @@ from app.schemas.document import (
     MappedSectionOut,
     MapRequest,
     OutlineHeading,
+    ReviewDecision,
+    ReviewRecordOut,
     SectionContentUpdate,
 )
 from app.services.ai import AIProvider, AIProviderError, AIUsage
@@ -46,7 +48,7 @@ from app.services.extraction import (
     extract_upload,
     outline_from_markdown,
 )
-from app.services.generation import GenerationInput, SectionContent, build_docx
+from app.services.generation import GenerationInput, SectionContent, build_docx, build_pdf
 from app.services.mapping import MappingError, SectionSpec, map_content
 
 logger = logging.getLogger(__name__)
@@ -119,6 +121,7 @@ def _to_out(document: Document, warnings: list[str] | None = None) -> DocumentOu
         id=document.id,
         title=document.title,
         status=document.status,
+        review_status=document.review_status,
         source_type=document.source_type,
         template_id=document.template_id,
         template_version_id=document.template_version_id,
@@ -583,6 +586,7 @@ async def restore_section(
 # --- generation -------------------------------------------------------------------
 
 DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+PDF_MEDIA_TYPE = "application/pdf"
 
 
 def storage_path(relative: str) -> Path:
@@ -600,14 +604,32 @@ def _file_name(title: str, version_number: int) -> str:
     return f"{name} v{version_number}.docx"
 
 
+def _pdf_file_name(title: str, version_number: int) -> str:
+    return _file_name(title, version_number).removesuffix(".docx") + ".pdf"
+
+
 def _version_out(version: DocumentVersion) -> DocumentVersionOut:
     meta = json.loads(version.summary or "{}")
     return DocumentVersionOut(
         version_number=version.version_number,
         file_name=meta.get("file_name", f"document v{version.version_number}.docx"),
+        pdf_file_name=meta.get("pdf_file_name"),
         size_bytes=meta.get("size_bytes", 0),
         section_count=meta.get("section_count", 0),
         created_at=version.created_at,
+    )
+
+
+def _review_out(review: ReviewRecord) -> ReviewRecordOut:
+    return ReviewRecordOut(
+        id=review.id,
+        document_id=review.document_id,
+        reviewer_id=review.reviewer_id,
+        version_id=review.version_id,
+        status=review.status,
+        comment=review.comment,
+        reviewed_at=review.reviewed_at,
+        created_at=review.created_at,
     )
 
 
@@ -656,13 +678,17 @@ async def generate_document(
         sections=sections,
     )
     content = await asyncio.to_thread(build_docx, data, base_path)
+    pdf_content = await asyncio.to_thread(build_pdf, data)
 
     latest = await db.scalar(select(func.max(DocumentVersion.version_number)).where(DocumentVersion.document_id == document.id))
     version_number = (latest or 0) + 1
     relative_path = f"generated/{uuid4().hex}.docx"
+    pdf_relative_path = f"generated/{uuid4().hex}.pdf"
     stored_file = storage_path(relative_path)
+    pdf_stored_file = storage_path(pdf_relative_path)
     stored_file.parent.mkdir(parents=True, exist_ok=True)
     await asyncio.to_thread(stored_file.write_bytes, content)
+    await asyncio.to_thread(pdf_stored_file.write_bytes, pdf_content)
 
     version = DocumentVersion(
         document_id=document.id,
@@ -672,6 +698,8 @@ async def generate_document(
         summary=json.dumps(
             {
                 "file_name": _file_name(document.title, version_number),
+                "pdf_file_name": _pdf_file_name(document.title, version_number),
+                "pdf_file_url": pdf_relative_path,
                 "size_bytes": len(content),
                 "section_count": len(sections),
             }
@@ -683,6 +711,7 @@ async def generate_document(
         await db.commit()
     except Exception:
         stored_file.unlink(missing_ok=True)
+        pdf_stored_file.unlink(missing_ok=True)
         raise
     await db.refresh(version)
     return _version_out(version)
@@ -704,6 +733,126 @@ async def list_document_versions(
     return [_version_out(v) for v in result.scalars().all()]
 
 
+@router.post("/{document_id}/submit-review", response_model=ReviewRecordOut, status_code=status.HTTP_201_CREATED)
+async def submit_document_review(
+    document_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ReviewRecordOut:
+    document = await _get_editable(db, current_user, document_id)
+    state = await _current_state(db, document)
+    if not state.ready_for_generation:
+        raise ConflictException("Fill in or skip every section before submitting for review.")
+
+    latest_version = await db.scalar(
+        select(DocumentVersion)
+        .where(DocumentVersion.document_id == document.id)
+        .order_by(DocumentVersion.version_number.desc())
+    )
+    if latest_version is None:
+        raise ConflictException("Generate the document before submitting it for review.")
+
+    pending = await db.scalar(
+        select(ReviewRecord).where(
+            ReviewRecord.document_id == document.id,
+            ReviewRecord.status == ReviewStatus.PENDING.value,
+        )
+    )
+    if pending is not None:
+        raise ConflictException("This document already has a pending review.")
+
+    review = ReviewRecord(
+        document_id=document.id,
+        reviewer_id=current_user.id,
+        version_id=latest_version.id,
+        status=ReviewStatus.PENDING.value,
+    )
+    db.add(review)
+    document.review_status = ReviewStatus.PENDING.value
+    document.status = DocumentStatus.REVIEW_PENDING.value
+    db.add(AuditLog(
+        user_id=current_user.id,
+        action="document.submitted_for_review",
+        entity_type="document",
+        entity_id=str(document.id),
+        details=json.dumps({"version_id": str(latest_version.id), "version_number": latest_version.version_number}),
+    ))
+    await db.commit()
+    await db.refresh(review)
+    return _review_out(review)
+
+
+@router.get("/{document_id}/reviews", response_model=list[ReviewRecordOut])
+async def list_document_reviews(
+    document_id: UUID,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> list[ReviewRecordOut]:
+    document = await _get_readable(db, current_user, document_id)
+    result = await db.execute(
+        select(ReviewRecord)
+        .where(ReviewRecord.document_id == document.id)
+        .order_by(ReviewRecord.created_at.desc())
+    )
+    return [_review_out(review) for review in result.scalars().all()]
+
+
+@router.post("/{document_id}/reviews/{review_id}/resolve", response_model=ReviewRecordOut)
+async def resolve_document_review(
+    document_id: UUID,
+    review_id: UUID,
+    payload: ReviewDecision,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(require_roles("super_admin", "admin", "manager")),
+) -> ReviewRecordOut:
+    document = await db.get(Document, document_id)
+    if document is None:
+        raise NotFoundException("Document not found")
+    if not (
+        _permissions(current_user) & {"*", "documents:read_all"}
+        or (
+            "documents:read_department" in _permissions(current_user)
+            and current_user.department_id is not None
+            and document.department_id == current_user.department_id
+        )
+    ):
+        raise NotFoundException("Document not found")
+
+    review = await db.scalar(
+        select(ReviewRecord).where(
+            ReviewRecord.id == review_id,
+            ReviewRecord.document_id == document.id,
+        )
+    )
+    if review is None:
+        raise NotFoundException("Review not found")
+    if review.status != ReviewStatus.PENDING.value:
+        raise ConflictException("This review has already been resolved.")
+
+    review.status = payload.status
+    review.reviewer_id = current_user.id
+    review.comment = payload.comment
+    review.reviewed_at = datetime.now(timezone.utc)
+    document.review_status = payload.status
+    document.status = (
+        DocumentStatus.APPROVED.value
+        if payload.status == ReviewStatus.APPROVED.value
+        else DocumentStatus.REJECTED.value
+        if payload.status == ReviewStatus.REJECTED.value
+        else DocumentStatus.DRAFT.value
+    )
+    db.add(AuditLog(
+        user_id=current_user.id,
+        action=f"document.review.{payload.status}",
+        entity_type="document",
+        entity_id=str(document.id),
+        details=json.dumps({"review_id": str(review.id), "comment": payload.comment}),
+    ))
+    await db.commit()
+    await db.refresh(review)
+    return _review_out(review)
+
+
 @router.get("/{document_id}/versions/{version_number}/download")
 async def download_document_version(
     document_id: UUID,
@@ -723,3 +872,32 @@ async def download_document_version(
     if not path.is_file():
         raise NotFoundException("The generated file is no longer available. Generate the document again.")
     return FileResponse(path, media_type=DOCX_MEDIA_TYPE, filename=_version_out(version).file_name)
+
+
+@router.get("/{document_id}/versions/{version_number}/pdf")
+async def download_document_version_pdf(
+    document_id: UUID,
+    version_number: int,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> FileResponse:
+    document = await _get_readable(db, current_user, document_id)
+    version = await db.scalar(
+        select(DocumentVersion).where(
+            DocumentVersion.document_id == document.id, DocumentVersion.version_number == version_number
+        )
+    )
+    if version is None:
+        raise NotFoundException("Version not found")
+    meta = json.loads(version.summary or "{}")
+    pdf_relative = meta.get("pdf_file_url")
+    if not pdf_relative:
+        raise NotFoundException("A PDF is not available for this version. Generate the document again.")
+    path = storage_path(pdf_relative)
+    if not path.is_file():
+        raise NotFoundException("The generated PDF is no longer available. Generate the document again.")
+    return FileResponse(
+        path,
+        media_type=PDF_MEDIA_TYPE,
+        filename=meta.get("pdf_file_name", _pdf_file_name(document.title, version_number)),
+    )
