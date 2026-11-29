@@ -65,6 +65,12 @@ def test_generate_download_and_versioning(client, dev, mapped_doc):
     ]
     assert not any("Risks" in h for h in headings)  # skipped sections are left out
 
+    pdf_download = client.get(f"/api/v1/documents/{mapped_doc}/versions/1/pdf", headers=dev)
+    assert pdf_download.status_code == 200
+    assert pdf_download.headers["content-type"].startswith("application/pdf")
+    assert "pdf" in pdf_download.headers["content-disposition"].lower()
+    assert pdf_download.content.startswith(b"%PDF-")
+
     assert client.get(f"/api/v1/documents/{mapped_doc}", headers=dev).json()["status"] == "generated"
 
     client.put(f"/api/v1/documents/{mapped_doc}/sections/testing", json={"content": "Updated tests."}, headers=dev)
@@ -81,6 +87,34 @@ def test_other_users_cannot_generate_or_download(client, admin_headers, dev, map
     other = _developer_headers(client, admin_headers)
     assert client.post(f"/api/v1/documents/{mapped_doc}/generate", headers=other).status_code == 404
     assert client.get(f"/api/v1/documents/{mapped_doc}/versions/1/download", headers=other).status_code == 404
+
+
+def test_submit_review_and_resolve(client, admin_headers, dev, mapped_doc):
+    _complete(client, dev, mapped_doc)
+    generated = client.post(f"/api/v1/documents/{mapped_doc}/generate", headers=dev)
+    assert generated.status_code == 201
+
+    submitted = client.post(f"/api/v1/documents/{mapped_doc}/submit-review", headers=dev)
+    assert submitted.status_code == 201
+    review = submitted.json()
+    assert review["status"] == "pending"
+    assert review["version_id"] is not None
+
+    duplicate = client.post(f"/api/v1/documents/{mapped_doc}/submit-review", headers=dev)
+    assert duplicate.status_code == 409
+
+    resolved = client.post(
+        f"/api/v1/documents/{mapped_doc}/reviews/{review['id']}/resolve",
+        json={"status": "approved", "comment": "Looks good"},
+        headers=admin_headers,
+    )
+    assert resolved.status_code == 200, resolved.text
+    assert resolved.json()["status"] == "approved"
+    assert resolved.json()["comment"] == "Looks good"
+
+    detail = client.get(f"/api/v1/documents/{mapped_doc}", headers=dev)
+    assert detail.json()["status"] == "approved"
+    assert detail.json()["review_status"] == "approved"
 
 
 def _default_version(client, headers):

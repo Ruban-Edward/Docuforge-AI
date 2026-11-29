@@ -83,21 +83,21 @@ export default function NewDocumentPage() {
   const selectedTemplate = templates.find((t) => t.id === templateId);
 
   return (
-    <div className="mx-auto max-w-3xl">
-      <h2 className="text-2xl font-bold">New document</h2>
-      <p className="mt-1 text-sm text-slate-600">
-        Paste or upload your notes in any format. The AI will place them under your organisation&apos;s standard
-        headings, and you&apos;ll be asked to fill in anything that&apos;s missing.
-      </p>
+    <div className="mx-auto max-w-4xl">
+      <div>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-indigo-600">Create</p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight text-slate-950">New document</h1>
+        <p className="mt-1 text-sm text-slate-500">Add source material and choose the standard template for your document.</p>
+      </div>
 
-      <form onSubmit={submit} className="mt-6 space-y-5 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
+      <form onSubmit={submit} className="surface mt-7 space-y-6 rounded-2xl p-5 md:p-7">
         <div className="grid gap-4 sm:grid-cols-2">
           <label className="block">
             <span className="mb-1 block text-sm font-medium text-slate-700">Template</span>
             <select
               value={templateId}
               onChange={(e) => setTemplateId(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
+              className="field w-full rounded-lg px-3 py-2.5 text-sm"
             >
               {templates.map((t) => (
                 <option key={t.id} value={t.id}>
@@ -115,14 +115,14 @@ export default function NewDocumentPage() {
               onChange={(e) => setTitle(e.target.value)}
               maxLength={255}
               placeholder="Taken from your content if left empty"
-              className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+              className="field w-full rounded-lg px-3 py-2.5 text-sm"
             />
           </label>
         </div>
         {selectedTemplate?.description && <p className="-mt-2 text-xs text-slate-500">{selectedTemplate.description}</p>}
 
         <div>
-          <div role="tablist" className="mb-3 inline-flex rounded-lg bg-slate-100 p-1 text-sm">
+          <div role="tablist" className="mb-4 inline-flex rounded-lg border border-slate-200 bg-slate-50 p-1 text-sm">
             {(['paste', 'upload'] as Mode[]).map((m) => (
               <button
                 key={m}
@@ -130,7 +130,7 @@ export default function NewDocumentPage() {
                 role="tab"
                 aria-selected={mode === m}
                 onClick={() => setMode(m)}
-                className={`rounded-md px-4 py-1.5 font-medium ${mode === m ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900'}`}
+                className={`rounded-md px-4 py-2 font-medium ${mode === m ? 'bg-white text-slate-900 shadow-sm ring-1 ring-slate-200' : 'text-slate-500 hover:text-slate-900'}`}
               >
                 {m === 'paste' ? 'Paste text' : 'Upload file'}
               </button>
@@ -144,7 +144,7 @@ export default function NewDocumentPage() {
                 onChange={(e) => setContent(e.target.value)}
                 rows={14}
                 placeholder="Paste your task notes, a wiki page, an email… Markdown is fine."
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-sm leading-relaxed"
+                className="field min-h-64 w-full rounded-xl px-4 py-3 font-mono text-sm leading-relaxed"
               />
               <div className="mt-1 text-right text-xs text-slate-400">{content.length.toLocaleString()} characters</div>
             </div>
@@ -161,7 +161,7 @@ export default function NewDocumentPage() {
               role="button"
               tabIndex={0}
               className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border-2 border-dashed px-6 py-12 text-center transition-colors ${
-                dragging ? 'border-blue-500 bg-blue-50' : 'border-slate-300 hover:border-slate-400'
+                dragging ? 'border-indigo-400 bg-indigo-50/70' : 'border-slate-250 hover:border-indigo-300 hover:bg-indigo-50/30'
               }`}
             >
               <input
@@ -188,11 +188,12 @@ export default function NewDocumentPage() {
           )}
         </div>
 
-        <div className="flex justify-end">
+        <div className="flex items-center justify-between border-t border-slate-100 pt-5">
+          <p className="hidden text-xs text-slate-400 sm:block">Your source content remains private to this workspace.</p>
           <button
             type="submit"
             disabled={!canSubmit || submitting}
-            className="rounded-lg bg-blue-600 px-5 py-2 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
+            className="primary-button h-10 px-5 text-sm disabled:cursor-not-allowed disabled:opacity-40"
           >
             {submitting ? 'Reading your content…' : 'Continue'}
           </button>

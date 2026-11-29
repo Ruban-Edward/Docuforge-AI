@@ -33,9 +33,7 @@ fi
 # Run database migrations
 echo "Applying database migrations..."
 if [ -f "alembic.ini" ]; then
-  alembic upgrade head || {
-    echo "Warning: alembic upgrade failed or not yet initialized; proceeding with app startup seeding."
-  }
+  alembic upgrade head
 fi
 
 # Run seed script (idempotent: seeds system roles and default admin user)

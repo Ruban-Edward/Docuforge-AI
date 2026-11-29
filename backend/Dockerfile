@@ -28,6 +28,11 @@ RUN chmod +x /app/entrypoint.sh
 
 COPY . /app/
 
+RUN addgroup --system app && adduser --system --ingroup app app && \
+    chown -R app:app /app
+
+USER app
+
 # Expose port
 EXPOSE 8000
 

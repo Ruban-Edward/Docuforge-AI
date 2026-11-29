@@ -42,6 +42,8 @@ Frontend defaults are served at http://localhost:5173.
 docker compose up --build
 ```
 
+Compose runs the application from its built images without mounting host source files into the non-root containers. Rebuild after code changes with `docker compose up --build -d`.
+
 This starts:
 
 - PostgreSQL on `localhost:5432`
@@ -52,7 +54,7 @@ The backend waits for the database health check before continuing startup, and t
 
 ## AI configuration
 
-Mapping uses Google Gemini. Put your key in `backend/.env` (gitignored) for local runs, or the root `.env` for Docker Compose:
+Mapping uses Google Gemini. Put your key in `backend/.env` (gitignored) for local runs, or the root `.env` for Docker Compose. Compose also reads `backend/.env` when present:
 
 ```bash
 AI_PROVIDER_API_KEY=your-gemini-key
@@ -95,6 +97,8 @@ PYTHONPATH=. alembic upgrade head
 
 The repository is intentionally configured for Docker-managed PostgreSQL instead of a local server installation. The root `docker-compose.yml` defines the `db` service with a persistent named volume and a health check.
 
+Before production deployment, copy `.env.example` to `.env` and replace all placeholder secrets and credentials. Set `ENVIRONMENT=production`; startup rejects the development secret key and admin password.
+
 ## API
 
 The backend exposes versioned routes under `/api/v1`, including:
@@ -108,6 +112,8 @@ The backend exposes versioned routes under `/api/v1`, including:
 - `/api/v1/documents/{id}/map`: AI places the content under the template's sections; `/sections` reads the result
 - `/api/v1/documents/{id}/sections/{key}` (PUT), `/skip`, `/restore`, `/sections/skip-optional`: fill or skip sections
 - `/api/v1/documents/{id}/generate`, `/versions`, `/versions/{n}/download`: produce and download the standardised .docx
+- `/api/v1/documents/{id}/versions/{n}/pdf`: download the standardised PDF for a generated version
+- `/api/v1/documents/{id}/submit-review`, `/reviews`, `/reviews/{reviewId}/resolve`: submit and resolve document reviews
 - `/api/v1/templates/{id}/versions/{ver}/base-document` (admin): upload the Word file that styles generated documents
 - `/api/v1/admin/stats`
 

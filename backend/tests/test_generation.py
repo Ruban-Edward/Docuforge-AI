@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 from docx import Document
 
-from app.services.generation import GenerationInput, SectionContent, build_docx
+from app.services.generation import GenerationInput, SectionContent, build_docx, build_pdf
 from tests.samples import make_docx
 
 
@@ -21,6 +21,12 @@ def _input(*sections: SectionContent) -> GenerationInput:
 
 def _open(data: bytes):
     return Document(io.BytesIO(data))
+
+
+def test_pdf_has_pdf_header_and_document_content():
+    pdf = build_pdf(_input(SectionContent("Task Overview", "Adds retries.")))
+    assert pdf.startswith(b"%PDF-")
+    assert len(pdf) > 500
 
 
 def _styled(document):

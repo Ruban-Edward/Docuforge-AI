@@ -4,6 +4,24 @@ from tests.conftest import ADMIN_CREDENTIALS
 def test_health_endpoints(client):
     assert client.get('/health').status_code == 200
     assert client.get('/ready').status_code == 200
+    security = client.get('/health')
+    assert security.headers['x-content-type-options'] == 'nosniff'
+    assert security.headers['x-frame-options'] == 'DENY'
+
+
+def test_production_rejects_development_secrets():
+    from app.config import Settings
+
+    try:
+        Settings(
+            ENVIRONMENT="production",
+            SECRET_KEY="change-this-to-a-secure-random-secret-key-in-production-min-32-chars",
+            INITIAL_ADMIN_PASSWORD="DocuForgeAdmin2026!",
+        ).validate_deployment_secrets()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Production defaults must be rejected")
 
 
 def test_login_returns_tokens_for_seed_admin(client):
